@@ -18,6 +18,9 @@ export function GuestForm({ visible, tables, onClose, onSave, guest }: GuestForm
   const [meal, setMeal] = useState(guest?.meal || '');
   const [plusOne, setPlusOne] = useState(guest?.plus_one || false);
   const [tableId, setTableId] = useState(guest?.table_id || '');
+  const [marketingConsent, setMarketingConsent] = useState(guest?.marketing_consent || false);
+  const [dataSharingConsent, setDataSharingConsent] = useState(guest?.data_sharing_consent || false);
+  const [referralCodeUsed, setReferralCodeUsed] = useState('');
 
   const handleSave = async () => {
     if (!name || !status) {
@@ -26,6 +29,17 @@ export function GuestForm({ visible, tables, onClose, onSave, guest }: GuestForm
     }
 
     try {
+      let referredById = guest?.referred_by_id || null;
+      if (referralCodeUsed && !guest) {
+        const referrer = await DatabaseService.getGuestByReferralCode(referralCodeUsed.toUpperCase());
+        if (referrer) {
+          referredById = referrer.id;
+        } else {
+          Alert.alert('Invalid Code', 'The referral code entered does not exist.');
+          return;
+        }
+      }
+
       const guestData: Guest = {
         id: guest?.id || Math.random().toString(36).substr(2, 9),
         name,
@@ -33,6 +47,13 @@ export function GuestForm({ visible, tables, onClose, onSave, guest }: GuestForm
         meal,
         plus_one: plusOne,
         table_id: tableId || null,
+        marketing_consent: marketingConsent,
+        data_sharing_consent: dataSharingConsent,
+        consent_timestamp: (marketingConsent !== guest?.marketing_consent || dataSharingConsent !== guest?.data_sharing_consent) 
+          ? new Date().toISOString() 
+          : guest?.consent_timestamp,
+        referral_code: guest?.referral_code || '',
+        referred_by_id: referredById,
       };
 
       if (guest) {
@@ -43,6 +64,7 @@ export function GuestForm({ visible, tables, onClose, onSave, guest }: GuestForm
       onSave();
       onClose();
     } catch (error) {
+      console.error(error);
       Alert.alert('Error', 'Failed to save guest.');
     }
   };
@@ -88,6 +110,41 @@ export function GuestForm({ visible, tables, onClose, onSave, guest }: GuestForm
                 trackColor={{ false: '#D1D1D1', true: '#C5A021' }}
               />
             </View>
+
+            <View style={styles.switchRow}>
+              <Text style={styles.label}>MARKETING CONSENT</Text>
+              <Switch 
+                value={marketingConsent} 
+                onValueChange={setMarketingConsent} 
+                trackColor={{ false: '#D1D1D1', true: '#C5A021' }}
+              />
+            </View>
+
+            <View style={styles.switchRow}>
+              <Text style={styles.label}>DATA SHARING CONSENT</Text>
+              <Switch 
+                value={dataSharingConsent} 
+                onValueChange={setDataSharingConsent} 
+                trackColor={{ false: '#D1D1D1', true: '#C5A021' }}
+              />
+            </View>
+
+            {!guest && (
+              <PremiumInput 
+                label="REFERRAL CODE (OPTIONAL)" 
+                value={referralCodeUsed} 
+                onChangeText={setReferralCodeUsed} 
+                placeholder="e.g. AB1234" 
+                autoCapitalize="characters"
+              />
+            )}
+
+            {guest?.referral_code && (
+              <View style={{ marginTop: 10 }}>
+                <Text style={styles.label}>REFERRAL CODE</Text>
+                <Text style={{ color: '#001F3F', fontSize: 14, fontWeight: 'bold' }}>{guest.referral_code}</Text>
+              </View>
+            )}
 
             <Text style={styles.label}>TABLE ASSIGNMENT</Text>
             <View style={styles.picker}>

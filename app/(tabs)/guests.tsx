@@ -63,6 +63,11 @@ export default function GuestsScreen() {
     declined: guests.filter(g => g.status === 'Declined').length,
   };
 
+  const getReferralDiscount = (guestId: string) => {
+    const referralCount = guests.filter(g => g.referred_by_id === guestId).length;
+    return referralCount * 5; // 5% per referral
+  };
+
   if (loading) {
     return (
       <View style={styles.centered}>
@@ -134,6 +139,16 @@ export default function GuestsScreen() {
               <Text style={styles.guestMetadata}>
                 {item.table_id ? tables.find(t => t.id === item.table_id)?.name || 'Table' : 'Unassigned'} | {item.meal} | Plus-one: {item.plus_one ? 'Yes' : 'No'}
               </Text>
+              {(item.marketing_consent || item.data_sharing_consent) && (
+                <Text style={[styles.guestMetadata, { color: '#C5A021', fontSize: 9 }]}>
+                  CONSENT GIVEN: {[item.marketing_consent ? 'MARKETING' : '', item.data_sharing_consent ? 'SHARING' : ''].filter(Boolean).join(' & ')}
+                </Text>
+              )}
+              {getReferralDiscount(item.id) > 0 && (
+                <Text style={[styles.guestMetadata, { color: '#C5A021', fontWeight: 'bold' }]}>
+                  REFERRAL DISCOUNT: {getReferralDiscount(item.id)}%
+                </Text>
+              )}
             </View>
             <View style={styles.statusContainer}>
                {item.status === 'Confirmed' && <View style={styles.confirmedIndicator} />}

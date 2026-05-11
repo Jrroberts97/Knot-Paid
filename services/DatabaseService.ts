@@ -36,6 +36,29 @@ export interface Guest {
   meal: string;
   plus_one: boolean;
   table_id: string | null;
+  marketing_consent: boolean;
+  data_sharing_consent: boolean;
+  consent_timestamp?: string;
+  referral_code: string;
+  referred_by_id?: string | null;
+}
+
+export interface Promotion {
+  id: string;
+  title: string;
+  description: string;
+  discount_percent: number;
+  expiry: string;
+  vendor_id: string;
+}
+
+export interface VendorPartner {
+  id: string;
+  name: string;
+  service_type: string;
+  logo_url: string;
+  api_key: string;
+  status: string;
 }
 
 export const DatabaseService = {
@@ -46,8 +69,100 @@ export const DatabaseService = {
       CREATE TABLE IF NOT EXISTS budget_categories (id TEXT PRIMARY KEY, name TEXT, budgeted_amount REAL);
       CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, category_id TEXT, vendor TEXT, amount REAL, date TEXT, notes TEXT, FOREIGN KEY(category_id) REFERENCES budget_categories(id));
       CREATE TABLE IF NOT EXISTS seating_tables (id TEXT PRIMARY KEY, name TEXT, capacity INTEGER, host TEXT);
-      CREATE TABLE IF NOT EXISTS guests (id TEXT PRIMARY KEY, name TEXT, status TEXT, meal TEXT, plus_one INTEGER, table_id TEXT, FOREIGN KEY(table_id) REFERENCES seating_tables(id));
+      
+      -- Update guests table with consent and referral fields
+      CREATE TABLE IF NOT EXISTS guests (
+        id TEXT PRIMARY KEY, 
+        name TEXT, 
+        status TEXT, 
+        meal TEXT, 
+        plus_one INTEGER, 
+        table_id TEXT,
+        marketing_consent INTEGER DEFAULT 0,
+        data_sharing_consent INTEGER DEFAULT 0,
+        consent_timestamp TEXT,
+        referral_code TEXT UNIQUE,
+        referred_by_id TEXT,
+        FOREIGN KEY(table_id) REFERENCES seating_tables(id),
+        FOREIGN KEY(referred_by_id) REFERENCES guests(id)
+      );
+
+      -- Promotions Infrastructure
+      CREATE TABLE IF NOT EXISTS promotions (
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        description TEXT,
+        discount_percent REAL,
+        expiry TEXT,
+        vendor_id TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS promotion_views (
+        guest_id TEXT,
+        promotion_id TEXT,
+        viewed_at TEXT,
+        used_at TEXT,
+        PRIMARY KEY (guest_id, promotion_id),
+        FOREIGN KEY(guest_id) REFERENCES guests(id),
+        FOREIGN KEY(promotion_id) REFERENCES promotions(id)
+      );
+
+      -- Vendor Data Sharing
+      CREATE TABLE IF NOT EXISTS vendor_partners (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        service_type TEXT,
+        logo_url TEXT,
+        api_key TEXT,
+        status TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS guest_data_sharing (
+        guest_id TEXT,
+        vendor_id TEXT,
+        consented INTEGER,
+        consent_date TEXT,
+        revoked_date TEXT,
+        PRIMARY KEY (guest_id, vendor_id),
+        FOREIGN KEY(guest_id) REFERENCES guests(id),
+        FOREIGN KEY(vendor_id) REFERENCES vendor_partners(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS sharing_audit_log (
+        id TEXT PRIMARY KEY,
+        guest_id TEXT,
+        vendor_id TEXT,
+        action TEXT,
+        timestamp TEXT
+      );
     `);
+
+    // Migration for existing guests table if columns are missing
+    try {
+      await db.execAsync(`
+        ALTER TABLE guests ADD COLUMN marketing_consent INTEGER DEFAULT 0;
+      `);
+    } catch (e) {}
+    try {
+      await db.execAsync(`
+        ALTER TABLE guests ADD COLUMN data_sharing_consent INTEGER DEFAULT 0;
+      `);
+    } catch (e) {}
+    try {
+      await db.execAsync(`
+        ALTER TABLE guests ADD COLUMN consent_timestamp TEXT;
+      `);
+    } catch (e) {}
+    try {
+      await db.execAsync(`
+        ALTER TABLE guests ADD COLUMN referral_code TEXT;
+      `);
+    } catch (e) {}
+    try {
+      await db.execAsync(`
+        ALTER TABLE guests ADD COLUMN referred_by_id TEXT;
+      `);
+    } catch (e) {}
     
     // Initialize default budget if not exists
     const settings = await db.getFirstAsync<BudgetSettings>('SELECT * FROM budget_settings WHERE id = 1');
@@ -111,16 +226,22 @@ export const DatabaseService = {
   },
 
   async addGuest(guest: Guest) {
+    const referral_code = guest.referral_code || Math.random().toString(36).substring(2, 8).toUpperCase();
     await db.runAsync(
-      'INSERT INTO guests (id, name, status, meal, plus_one, table_id) VALUES (?, ?, ?, ?, ?, ?)',
-      guest.id, guest.name, guest.status, guest.meal, guest.plus_one ? 1 : 0, guest.table_id
+      'INSERT INTO guests (id, name, status, meal, plus_one, table_id, marketing_consent, data_sharing_consent, consent_timestamp, referral_code, referred_by_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      guest.id, guest.name, guest.status, guest.meal, guest.plus_one ? 1 : 0, guest.table_id, 
+      guest.marketing_consent ? 1 : 0, guest.data_sharing_consent ? 1 : 0, 
+      guest.marketing_consent || guest.data_sharing_consent ? (guest.consent_timestamp || new Date().toISOString()) : null,
+      referral_code, guest.referred_by_id
     );
   },
 
   async updateGuest(guest: Guest) {
     await db.runAsync(
-      'UPDATE guests SET name = ?, status = ?, meal = ?, plus_one = ?, table_id = ? WHERE id = ?',
-      guest.name, guest.status, guest.meal, guest.plus_one ? 1 : 0, guest.table_id, guest.id
+      'UPDATE guests SET name = ?, status = ?, meal = ?, plus_one = ?, table_id = ?, marketing_consent = ?, data_sharing_consent = ?, consent_timestamp = ?, referral_code = ?, referred_by_id = ? WHERE id = ?',
+      guest.name, guest.status, guest.meal, guest.plus_one ? 1 : 0, guest.table_id, 
+      guest.marketing_consent ? 1 : 0, guest.data_sharing_consent ? 1 : 0, guest.consent_timestamp,
+      guest.referral_code, guest.referred_by_id, guest.id
     );
   },
 
@@ -149,5 +270,92 @@ export const DatabaseService = {
 
   async deleteTable(id: string) {
     await db.runAsync('DELETE FROM seating_tables WHERE id = ?', id);
+  },
+
+  async getGuestByReferralCode(code: string) {
+    return await db.getFirstAsync<Guest>('SELECT * FROM guests WHERE referral_code = ?', code);
+  },
+
+  // Promotions
+  async getPromotions() {
+    return await db.getAllAsync<Promotion>('SELECT * FROM promotions');
+  },
+
+  async addPromotion(promo: Promotion) {
+    await db.runAsync(
+      'INSERT INTO promotions (id, title, description, discount_percent, expiry, vendor_id) VALUES (?, ?, ?, ?, ?, ?)',
+      promo.id, promo.title, promo.description, promo.discount_percent, promo.expiry, promo.vendor_id
+    );
+  },
+
+  async trackPromotionView(guestId: string, promoId: string) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO promotion_views (guest_id, promotion_id, viewed_at) VALUES (?, ?, ?)',
+      guestId, promoId, new Date().toISOString()
+    );
+  },
+
+  async markPromotionUsed(guestId: string, promoId: string) {
+    await db.runAsync(
+      'UPDATE promotion_views SET used_at = ? WHERE guest_id = ? AND promotion_id = ?',
+      new Date().toISOString(), guestId, promoId
+    );
+  },
+
+  // Referrals
+  async getReferralStats(guestId: string) {
+    return await db.getAllAsync<{id: string, name: string}>('SELECT id, name FROM guests WHERE referred_by_id = ?', guestId);
+  },
+
+  // Vendors
+  async getVendors() {
+    return await db.getAllAsync<VendorPartner>('SELECT * FROM vendor_partners');
+  },
+
+  async addVendor(vendor: VendorPartner) {
+    await db.runAsync(
+      'INSERT INTO vendor_partners (id, name, service_type, logo_url, api_key, status) VALUES (?, ?, ?, ?, ?, ?)',
+      vendor.id, vendor.name, vendor.service_type, vendor.logo_url, vendor.api_key, vendor.status
+    );
+  },
+
+  async updateVendorConsent(guestId: string, vendorId: string, consented: boolean) {
+    const now = new Date().toISOString();
+    if (consented) {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO guest_data_sharing (guest_id, vendor_id, consented, consent_date, revoked_date) VALUES (?, ?, 1, ?, NULL)',
+        guestId, vendorId, now
+      );
+      await db.runAsync(
+        'INSERT INTO sharing_audit_log (id, guest_id, vendor_id, action, timestamp) VALUES (?, ?, ?, ?, ?)',
+        Math.random().toString(36).substring(2), guestId, vendorId, 'CONSENT_GIVEN', now
+      );
+    } else {
+      await db.runAsync(
+        'UPDATE guest_data_sharing SET consented = 0, revoked_date = ? WHERE guest_id = ? AND vendor_id = ?',
+        now, guestId, vendorId
+      );
+      await db.runAsync(
+        'INSERT INTO sharing_audit_log (id, guest_id, vendor_id, action, timestamp) VALUES (?, ?, ?, ?, ?)',
+        Math.random().toString(36).substring(2), guestId, vendorId, 'CONSENT_REVOKED', now
+      );
+    }
+  },
+
+  async getSharedGuestData(vendorId: string) {
+    return await db.getAllAsync<any>(`
+      SELECT g.id, g.name, g.status, g.meal, s.consent_date
+      FROM guests g
+      JOIN guest_data_sharing s ON g.id = s.guest_id
+      WHERE s.vendor_id = ? AND s.consented = 1
+    `, vendorId);
+  },
+
+  async getSharingAuditLog(guestId?: string) {
+    if (guestId) {
+      return await db.getAllAsync('SELECT * FROM sharing_audit_log WHERE guest_id = ? ORDER BY timestamp DESC', guestId);
+    }
+    return await db.getAllAsync('SELECT * FROM sharing_audit_log ORDER BY timestamp DESC');
   }
 };
+

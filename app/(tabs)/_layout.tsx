@@ -71,8 +71,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="settings"
         options={{
-          title: 'Settings',
-          tabBarIcon: ({ color, focused }) => <TabBarIcon name="cog" color={color} focused={focused} />,
+          title: 'Perks',
+          tabBarIcon: ({ color, focused }) => <TabBarIcon name="gift" color={color} focused={focused} />,
         }}
       />
     </Tabs>
