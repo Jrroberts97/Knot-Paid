@@ -61,6 +61,25 @@ export interface VendorPartner {
   status: string;
 }
 
+export interface Invoice {
+  id: string;
+  category_id: string;
+  vendor: string;
+  amount: number;
+  due_date: string;
+  status: 'Pending' | 'Partial' | 'Paid';
+  notes: string;
+  file_uri: string | null;
+}
+
+export interface InvoicePayment {
+  id: string;
+  invoice_id: string;
+  amount: number;
+  date: string;
+  notes: string;
+}
+
 export const DatabaseService = {
   async init() {
     await db.execAsync(`
@@ -134,6 +153,28 @@ export const DatabaseService = {
         vendor_id TEXT,
         action TEXT,
         timestamp TEXT
+      );
+
+      -- Invoice Storage & Payment Tracking
+      CREATE TABLE IF NOT EXISTS invoices (
+        id TEXT PRIMARY KEY,
+        category_id TEXT,
+        vendor TEXT,
+        amount REAL,
+        due_date TEXT,
+        status TEXT,
+        notes TEXT,
+        file_uri TEXT,
+        FOREIGN KEY(category_id) REFERENCES budget_categories(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS invoice_payments (
+        id TEXT PRIMARY KEY,
+        invoice_id TEXT,
+        amount REAL,
+        date TEXT,
+        notes TEXT,
+        FOREIGN KEY(invoice_id) REFERENCES invoices(id)
       );
     `);
 
@@ -356,6 +397,77 @@ export const DatabaseService = {
       return await db.getAllAsync('SELECT * FROM sharing_audit_log WHERE guest_id = ? ORDER BY timestamp DESC', guestId);
     }
     return await db.getAllAsync('SELECT * FROM sharing_audit_log ORDER BY timestamp DESC');
+  },
+
+  // Invoices
+  async getInvoices() {
+    return await db.getAllAsync<Invoice>('SELECT * FROM invoices ORDER BY due_date ASC');
+  },
+
+  async addInvoice(invoice: Invoice) {
+    await db.runAsync(
+      'INSERT INTO invoices (id, category_id, vendor, amount, due_date, status, notes, file_uri) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      invoice.id, invoice.category_id, invoice.vendor, invoice.amount, invoice.due_date, invoice.status, invoice.notes, invoice.file_uri
+    );
+  },
+
+  async updateInvoice(invoice: Invoice) {
+    await db.runAsync(
+      'UPDATE invoices SET category_id = ?, vendor = ?, amount = ?, due_date = ?, status = ?, notes = ?, file_uri = ? WHERE id = ?',
+      invoice.category_id, invoice.vendor, invoice.amount, invoice.due_date, invoice.status, invoice.notes, invoice.file_uri, invoice.id
+    );
+  },
+
+  async deleteInvoice(id: string) {
+    await db.runAsync('DELETE FROM invoices WHERE id = ?', id);
+  },
+
+  // Payments
+  async getPayments(invoiceId?: string) {
+    if (invoiceId) {
+      return await db.getAllAsync<InvoicePayment>('SELECT * FROM invoice_payments WHERE invoice_id = ? ORDER BY date DESC', invoiceId);
+    }
+    return await db.getAllAsync<InvoicePayment>('SELECT * FROM invoice_payments ORDER BY date DESC');
+  },
+
+  async addPayment(payment: InvoicePayment) {
+    await db.runAsync(
+      'INSERT INTO invoice_payments (id, invoice_id, amount, date, notes) VALUES (?, ?, ?, ?, ?)',
+      payment.id, payment.invoice_id, payment.amount, payment.date, payment.notes
+    );
+    // Update invoice status after payment
+    const invoice = await db.getFirstAsync<Invoice>('SELECT * FROM invoices WHERE id = ?', payment.invoice_id);
+    if (invoice) {
+      const payments = await db.getAllAsync<InvoicePayment>('SELECT * FROM invoice_payments WHERE invoice_id = ?', payment.invoice_id);
+      const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0);
+      let status: Invoice['status'] = 'Pending';
+      if (totalPaid >= invoice.amount) {
+        status = 'Paid';
+      } else if (totalPaid > 0) {
+        status = 'Partial';
+      }
+      await db.runAsync('UPDATE invoices SET status = ? WHERE id = ?', status, invoice.id);
+    }
+  },
+
+  async getInvoiceSummaries() {
+    return await db.getAllAsync<{
+      category_id: string,
+      vendor: string,
+      total_amount: number,
+      total_paid: number,
+      remaining_balance: number
+    }>(`
+      SELECT 
+        i.category_id, 
+        i.vendor, 
+        SUM(i.amount) as total_amount,
+        COALESCE(SUM(p.amount), 0) as total_paid,
+        (SUM(i.amount) - COALESCE(SUM(p.amount), 0)) as remaining_balance
+      FROM invoices i
+      LEFT JOIN invoice_payments p ON i.id = p.invoice_id
+      GROUP BY i.category_id, i.vendor
+    `);
   }
 };
 

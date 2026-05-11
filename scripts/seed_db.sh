@@ -19,3 +19,10 @@ team-db "INSERT OR IGNORE INTO seating_tables (id, name, capacity, host) VALUES 
 # Initialize Guests
 team-db "INSERT OR IGNORE INTO guests (id, name, status, meal, plus_one, table_id) VALUES ('gst1', 'James Thompson', 'Confirmed', 'Vegan', 0, 'tab1')"
 team-db "INSERT OR IGNORE INTO guests (id, name, status, meal, plus_one, table_id) VALUES ('gst2', 'Sarah Miller', 'Pending', 'Beef', 1, NULL)"
+
+# Initialize Invoices
+team-db "INSERT OR IGNORE INTO invoices (id, category_id, vendor, amount, due_date, status, notes, file_uri) VALUES ('inv1', 'cat1', 'Grand Ballroom', 10000, '2026-06-01', 'Partial', 'Total venue cost', 'file:///mock/venue_invoice.pdf')"
+team-db "INSERT OR IGNORE INTO invoices (id, category_id, vendor, amount, due_date, status, notes, file_uri) VALUES ('inv2', 'cat3', 'Elite Photo', 3000, '2026-06-15', 'Pending', 'Photography package', NULL)"
+
+# Initialize Payments
+team-db "INSERT OR IGNORE INTO invoice_payments (id, invoice_id, amount, date, notes) VALUES ('pay1', 'inv1', 5000, '2026-05-01', 'Deposit paid')"

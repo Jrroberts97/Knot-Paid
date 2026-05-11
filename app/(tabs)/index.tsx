@@ -2,16 +2,23 @@ import { StyleSheet, ScrollView, ActivityIndicator, Platform, Pressable, Alert }
 import { useState, useEffect } from 'react';
 import { Text, View } from '@/components/Themed';
 import { RefinedStatCard, LuxuryButton } from '@/components/PremiumComponents';
-import { DatabaseService, Category, BudgetSettings, Expense } from '@/services/DatabaseService';
+import { DatabaseService, Category, BudgetSettings, Expense, Invoice } from '@/services/DatabaseService';
 import { ExpenseForm } from '@/components/BudgetForms';
+import { InvoiceForm, PaymentForm } from '@/components/InvoiceForms';
 
 export default function BudgetScreen() {
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<BudgetSettings | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoiceSummaries, setInvoiceSummaries] = useState<any[]>([]);
   const [showExpenseForm, setShowExpenseForm] = useState(false);
+  const [showInvoiceForm, setShowInvoiceForm] = useState(false);
+  const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | undefined>(undefined);
+  const [editingInvoice, setEditingInvoice] = useState<Invoice | undefined>(undefined);
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
 
   useEffect(() => {
     loadData();
@@ -23,9 +30,13 @@ export default function BudgetScreen() {
       const s = await DatabaseService.getBudgetSettings();
       const c = await DatabaseService.getCategories();
       const e = await DatabaseService.getExpenses();
+      const i = await DatabaseService.getInvoices();
+      const summaries = await DatabaseService.getInvoiceSummaries();
       setSettings(s);
       setCategories(c);
       setExpenses(e);
+      setInvoices(i);
+      setInvoiceSummaries(summaries);
     } catch (error) {
       console.error(error);
     } finally {
@@ -34,7 +45,8 @@ export default function BudgetScreen() {
   };
 
   const totalSpent = expenses.reduce((sum, exp) => sum + exp.amount, 0);
-  const allocationPercent = settings ? Math.round((totalSpent / settings.total_budget) * 100) : 0;
+  const totalOutstanding = invoiceSummaries.reduce((sum, item) => sum + item.remaining_balance, 0);
+  const allocationPercent = settings ? Math.round(((totalSpent + totalOutstanding) / settings.total_budget) * 100) : 0;
 
   const getSpentForCategory = (categoryId: string) => {
     return expenses
@@ -84,8 +96,63 @@ export default function BudgetScreen() {
       </View>
 
       <View style={styles.statsContainer}>
-        <RefinedStatCard title="TOTAL BUDGET" value={`$${settings?.total_budget.toLocaleString()}`} />
-        <RefinedStatCard title="TOTAL SPENT" value={`$${totalSpent.toLocaleString()}`} />
+        <RefinedStatCard title="TOTAL BUDGET" value={`${settings?.total_budget.toLocaleString()}`} />
+        <RefinedStatCard title="TOTAL SPENT" value={`${totalSpent.toLocaleString()}`} />
+        <RefinedStatCard title="OUTSTANDING" value={`${totalOutstanding.toLocaleString()}`} />
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>SUPPLIER BALANCES</Text>
+        {invoiceSummaries.map((item, index) => (
+          <View key={index} style={styles.balanceRow}>
+            <View>
+              <Text style={styles.balanceVendor}>{item.vendor}</Text>
+              <Text style={styles.balanceCategory}>
+                {categories.find(c => c.id === item.category_id)?.name || 'Category'}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.balanceAmount}>${item.remaining_balance.toLocaleString()}</Text>
+              <Text style={styles.balancePaid}>Paid: ${item.total_paid.toLocaleString()}</Text>
+            </View>
+          </View>
+        ))}
+        {invoiceSummaries.length === 0 && <Text style={styles.emptyText}>No supplier balances yet.</Text>}
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>INVOICES</Text>
+        {invoices.map(inv => (
+          <Pressable 
+            key={inv.id} 
+            style={styles.invoiceRow}
+            onPress={() => { setEditingInvoice(inv); setShowInvoiceForm(true); }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.invoiceVendor}>{inv.vendor}</Text>
+              <Text style={styles.invoiceDate}>DUE: {inv.due_date}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end', marginRight: 15 }}>
+              <Text style={styles.invoiceAmount}>${inv.amount.toLocaleString()}</Text>
+              <View style={[styles.statusBadge, { backgroundColor: inv.status === 'Paid' ? '#C5A021' : inv.status === 'Partial' ? '#001F3F' : '#777' }]}>
+                <Text style={styles.statusText}>{inv.status.toUpperCase()}</Text>
+              </View>
+            </View>
+            <Pressable 
+              style={styles.paymentAction} 
+              onPress={() => { setSelectedInvoice(inv); setShowPaymentForm(true); }}
+            >
+              <Text style={styles.paymentActionText}>PAY</Text>
+            </Pressable>
+          </Pressable>
+        ))}
+        {invoices.length === 0 && <Text style={styles.emptyText}>No invoices logged yet.</Text>}
+        <LuxuryButton 
+          title="ADD INVOICE" 
+          onPress={() => { setEditingInvoice(undefined); setShowInvoiceForm(true); }} 
+          style={{ marginTop: 10, height: 40 }}
+          textStyle={{ fontSize: 10 }}
+        />
       </View>
 
       <View style={styles.section}>
@@ -134,13 +201,22 @@ export default function BudgetScreen() {
         <LuxuryButton title="ADD EXPENSE" onPress={() => { setEditingExpense(undefined); setShowExpenseForm(true); }} />
       </View>
 
-      <ExpenseForm 
-        visible={showExpenseForm} 
+      <InvoiceForm 
+        visible={showInvoiceForm} 
         categories={categories} 
-        expense={editingExpense}
-        onClose={() => setShowExpenseForm(false)} 
+        invoice={editingInvoice}
+        onClose={() => setShowInvoiceForm(false)} 
         onSave={loadData} 
       />
+
+      {selectedInvoice && (
+        <PaymentForm 
+          visible={showPaymentForm} 
+          invoice={selectedInvoice}
+          onClose={() => setShowPaymentForm(false)} 
+          onSave={loadData} 
+        />
+      )}
     </ScrollView>
   );
 }
@@ -226,6 +302,81 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#D1D1D1',
     paddingBottom: 5,
+  },
+  balanceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 0.5,
+    borderBottomColor: '#E5E4E2',
+    backgroundColor: 'transparent',
+  },
+  balanceVendor: {
+    fontSize: 14,
+    color: '#0F0F0F',
+    fontWeight: 'bold',
+  },
+  balanceCategory: {
+    fontSize: 10,
+    color: '#777',
+    textTransform: 'uppercase',
+  },
+  balanceAmount: {
+    fontSize: 14,
+    color: '#FF4136',
+    fontWeight: 'bold',
+  },
+  balancePaid: {
+    fontSize: 9,
+    color: '#2ECC40',
+  },
+  invoiceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 15,
+    borderBottomWidth: 0.5,
+    borderBottomColor: '#E5E4E2',
+    backgroundColor: 'transparent',
+  },
+  invoiceVendor: {
+    fontSize: 15,
+    color: '#0F0F0F',
+    fontFamily: Platform.OS === 'ios' ? 'Bodoni 72' : 'serif',
+  },
+  invoiceDate: {
+    fontSize: 9,
+    color: '#AAA',
+    marginTop: 2,
+  },
+  invoiceAmount: {
+    fontSize: 14,
+    color: '#001F3F',
+    fontWeight: 'bold',
+  },
+  statusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 2,
+    marginTop: 4,
+  },
+  statusText: {
+    fontSize: 8,
+    color: '#FFF',
+    fontWeight: 'bold',
+  },
+  paymentAction: {
+    borderWidth: 1,
+    borderColor: '#C5A021',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 2,
+  },
+  paymentActionText: {
+    fontSize: 10,
+    color: '#C5A021',
+    fontWeight: 'bold',
   },
   categoryRow: {
     marginBottom: 20,
